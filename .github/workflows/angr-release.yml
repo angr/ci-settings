@@ -15,7 +15,17 @@ on:
         type: boolean
         required: false
       release_version:
-        description: "Manual angr version (e.g. 9.3.1.post1). If set, releases ONLY angr and angr-management and skips the .dev0 bump"
+        description: "Manual angr version (e.g. 9.3.1.post1). If set, releases ONLY angr and angr-management and skips the .dev0 bump."
+        default: ""
+        type: string
+        required: false
+      release_all_packages:
+        description: "Release ALL packages even if the manual angr version is set."
+        default: false
+        type: boolean
+        required: false
+      release_tag:
+        description: "Existing tag to release from (e.g. v9.3.1). If empty, a new release commit and tag are created."
         default: ""
         type: string
         required: false
@@ -59,26 +69,41 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
       - name: Restrict release to angr and angr-management (manual version)
-        if: github.event.inputs.release_version != ''
+        if: github.event.inputs.release_version != '' && github.event.inputs.release_all_packages != 'true'
         run: |
           echo "REPOS=angr angr-management" >> "$GITHUB_ENV"
           echo "PACKAGES=angr angr-management" >> "$GITHUB_ENV"
       - name: Checkout repos
         env:
           REPO_URL_BASE: ${{ secrets.RELEASE_KEY && 'git@github.com:angr' || 'https://github.com/angr' }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
         run: |
           mkdir -p "${{ env.CHECKOUT_DIR }}"
           echo "!.git" > ${{ env.CHECKOUT_DIR }}/.artifactignore
 
+          clone_args=(--depth=1 --recursive)
+          if [ -n "$RELEASE_TAG" ]; then
+            # Check out the existing release tag
+            clone_args+=(--branch "$RELEASE_TAG")
+          fi
+
           for r in ${{ env.REPOS }}; do
-            git clone ${{ env.REPO_URL_BASE }}/$r.git ${{ env.CHECKOUT_DIR }}/$r --depth=1 --recursive
+            git clone ${{ env.REPO_URL_BASE }}/$r.git ${{ env.CHECKOUT_DIR }}/$r "${clone_args[@]}"
           done
       - name: Check angr and binaries versions are in sync
-        if: github.event.inputs.release_version == ''
+        if: github.event.inputs.release_version == '' || github.event.inputs.release_all_packages == 'true'
         run: release-scripts/check_versions_in_sync.sh
       - name: Create release commits
+        if: github.event.inputs.release_tag == ''
         run: release-scripts/create_release_commits.sh
         env:
+          RELEASE_VERSION: ${{ github.event.inputs.release_version }}
+          RELEASE_ALL: ${{ github.event.inputs.release_all_packages }}
+      - name: Check repo versions match the release tag
+        if: github.event.inputs.release_tag != ''
+        run: release-scripts/check_tag_versions.sh
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
           RELEASE_VERSION: ${{ github.event.inputs.release_version }}
       - name: Create sdists
         run: |
@@ -120,7 +145,7 @@ jobs:
           name: sdist
           path: sdist
       - name: Restrict build to angr and angr-management (manual version)
-        if: github.event.inputs.release_version != ''
+        if: github.event.inputs.release_version != '' && github.event.inputs.release_all_packages != 'true'
         run: |
           echo "NATIVE_PACKAGES=angr" >> "$GITHUB_ENV"
           echo "PURE_PYTHON_PACKAGES=angr_management" >> "$GITHUB_ENV"
@@ -247,6 +272,7 @@ jobs:
           path: repos
 
       - name: Publish release commits
+        if: github.event.inputs.release_tag == ''
         run: |
           for i in $(ls ${{ env.CHECKOUT_DIR }}); do
             ref_to_push=$(git -C ${{ env.CHECKOUT_DIR }}/$i describe --tags | head -n 1)
