@@ -10,9 +10,6 @@ flaky
 # Lots of angr doc tests use monkeyhex
 monkeyhex
 
-# We frequently need upstream pyelftools fixes
-git+https://github.com/eliben/pyelftools#egg=pyelftools
-
 shellphish-afl
 pwntools==4.14.1
 
