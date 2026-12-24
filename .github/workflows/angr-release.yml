@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/angr-release.yml
       - release-scripts/*
+      - ci-image/scripts/wasm/*
   #schedule:
   #  - cron: "0 17 1-7,15-21 * 2"
   workflow_dispatch:
@@ -195,6 +196,68 @@ jobs:
           path: wheels
           if-no-files-found: error
 
+  build-wasm:
+    name: Build and test wheels for Pyodide
+    runs-on: ubuntu-24.04
+    needs: create
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - name: Checkout the test binary
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          repository: angr/binaries
+          path: binaries
+          sparse-checkout: tests/x86_64/fauxware
+          sparse-checkout-cone-mode: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+      - name: Download sdists
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v4
+        with:
+          name: sdist
+          path: sdist
+      - name: Restrict build to angr (manual version)
+        if: github.event.inputs.release_version != '' && github.event.inputs.release_all_packages != 'true'
+        run: echo "NATIVE_PACKAGES=angr" >> "$GITHUB_ENV"
+      # A release may not have the sdists of all packages. build_wheels.sh builds the angr-pinned release of a package
+      # that is not in the workspace.
+      - name: Unpack sdists
+        run: |
+          for pkg in archinfo cle pyvex angr; do
+            for sdist in sdist/${pkg}-*.tar.gz; do
+              if [[ -f "$sdist" ]]; then
+                mkdir -p "workspace/$pkg"
+                tar -xzf "$sdist" -C "workspace/$pkg" --strip-components=1
+              fi
+            done
+          done
+      - name: Build wheels
+        run: ci-image/scripts/wasm/build_wheels.sh workspace
+      - name: Test wheels
+        run: ci-image/scripts/wasm/test_wheels.sh workspace binaries/tests/x86_64/fauxware
+      # We only publish the wheels of our native packages. PyPI already has the wheels of archinfo and cle from the
+      # Ubuntu build, and we do not own the other packages.
+      - name: Collect wheels to publish
+        run: |
+          mkdir wheels
+          for pkg in $NATIVE_PACKAGES; do
+            cp workspace/wasm-wheels/${pkg}-*_wasm32.whl wheels/
+          done
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+        with:
+          name: wheels-wasm
+          path: wheels
+          if-no-files-found: error
+      - name: Upload artifact of all wheels
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+        with:
+          name: wheels-wasm-all
+          path: workspace/wasm-wheels
+          if-no-files-found: error
+
   verify:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -240,7 +303,7 @@ jobs:
 
   publish:
     runs-on: ubuntu-24.04
-    needs: verify
+    needs: [verify, build-wasm]
     permissions:
       id-token: write
 
@@ -318,6 +381,11 @@ jobs:
         with:
           name: wheels-macos-15
           path: artifacts/wheels-macos-15
+      - name: Download WebAssembly wheels artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v4
+        with:
+          name: wheels-wasm
+          path: artifacts/wheels-wasm
 
       - name: Collect all packages to upload
         run: find artifacts \( -name "*.tar.gz" -o -name "*.whl" \) -exec mv {} dist/ \;
