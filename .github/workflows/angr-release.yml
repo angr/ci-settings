@@ -237,8 +237,6 @@ jobs:
         run: ci-image/scripts/wasm/build_wheels.sh workspace
       - name: Test wheels
         run: ci-image/scripts/wasm/test_wheels.sh workspace binaries/tests/x86_64/fauxware
-      # We only publish the wheels of our native packages. PyPI already has the wheels of archinfo and cle from the
-      # Ubuntu build, and we do not own the other packages.
       - name: Collect wheels to publish
         run: |
           mkdir wheels
